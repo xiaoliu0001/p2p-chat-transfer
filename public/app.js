@@ -19,7 +19,7 @@ let receiving = null;
 let wasOnline = false;
 
 function wsUrl() {
-  return `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}`;
+  return `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`;
 }
 
 function setStatus(text, online = false) {

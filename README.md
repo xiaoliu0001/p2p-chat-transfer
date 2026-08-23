@@ -1,30 +1,51 @@
-# 双机快传（自动连接版）
+# P2P Chat Transfer V3 — Cloudflare Workers
 
-个人两台电脑使用的浏览器 P2P 文件/消息传输工具。
+两台电脑同时在线时，通过 WebRTC DataChannel P2P 传文字、图片和小文件。
+Cloudflare Worker + Durable Object 只负责网页和 WebRTC 信令，不保存传输文件。
 
-## V2 特性
+## V3 变化
 
-- 无需房间码：打开网页自动进入固定私人会话
-- 两台电脑同时在线后自动建立 WebRTC P2P 连接
-- 支持文字、图片、拖拽文件、Ctrl+V 粘贴图片
-- 单文件上限 100 MB
-- 文件内容不存服务器；服务器只承担网页与 WebRTC 信令
-- WebSocket 断线自动重连
-- 第三台设备同时打开时会提示“已有两台电脑在线”
+- 去掉 Node.js / Express / ws 服务端
+- 去掉 Railway 依赖
+- 固定私人双机房间，打开网页自动加入
+- Durable Object 负责两台浏览器的 WebSocket 信令
+- 使用 WebSocket Hibernation API，空闲时 Durable Object 可休眠
+- 静态网页和信令放在同一个 `workers.dev` 地址
 
-## 本地启动
+## 本地运行
 
-```bash
+```powershell
 npm install
-npm start
+npm run dev
 ```
 
-打开 `http://localhost:3000`。
+Wrangler 会输出本地访问地址。
 
-## Railway
+## 第一次部署
 
-程序自动读取 `process.env.PORT` 并监听 `0.0.0.0`，可直接部署到 Railway。
+```powershell
+npm install
+npx wrangler login
+npm run deploy
+```
 
-可选环境变量：
+浏览器会打开 Cloudflare 授权页面。授权后 Wrangler 会部署 Worker，并输出固定的 `*.workers.dev` URL。
 
-- `PRIVATE_ROOM`：服务端固定房间标识。无需暴露给浏览器，也无需用户输入。
+后续更新只需要：
+
+```powershell
+git add .
+git commit -m "update"
+git push
+npm run deploy
+```
+
+也可以在 Cloudflare Dashboard 中连接 GitHub，配置自动部署。
+
+## 使用方式
+
+两台电脑打开同一个 Worker URL。第一台显示等待，第二台打开后自动建立 WebRTC P2P 连接。第三个浏览器加入会提示已有两台电脑在线。
+
+## 说明
+
+当前 WebRTC 使用公共 STUN，没有配置 TURN。大多数家庭/移动网络可以直接 P2P；极端 NAT 或严格公司网络可能无法建立直连，后续可增加 TURN 兜底。
