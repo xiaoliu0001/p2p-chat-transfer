@@ -1,5 +1,5 @@
 import express from 'express';
-import { WebSocketServer } from 'ws';
+import { WebSocketServer, WebSocket } from 'ws';
 import http from 'http';
 import crypto from 'crypto';
 
@@ -10,24 +10,59 @@ const PORT = process.env.PORT || 3000;
 
 app.use(express.static('public'));
 
+// Personal-use mode: every browser automatically joins this single private room.
+// The room id stays only on the server; users never need to type a room code.
+const FIXED_ROOM = process.env.PRIVATE_ROOM || 'personal-p2p-room-v2';
 const rooms = new Map();
 
-function roomCode() {
-  return String(Math.floor(100000 + Math.random() * 900000));
-}
-
 function send(ws, payload) {
-  if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(payload));
+  if (ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify(payload));
+  }
 }
 
 function cleanup(ws) {
   const code = ws.roomCode;
   if (!code || !rooms.has(code)) return;
-  const peers = rooms.get(code).filter(p => p !== ws && p.readyState === p.OPEN);
-  if (peers.length === 0) rooms.delete(code);
-  else {
-    rooms.set(code, peers);
-    peers.forEach(p => send(p, { type: 'peer-left' }));
+
+  const peers = rooms
+    .get(code)
+    .filter(peer => peer !== ws && peer.readyState === WebSocket.OPEN);
+
+  ws.roomCode = null;
+
+  if (peers.length === 0) {
+    rooms.delete(code);
+    return;
+  }
+
+  rooms.set(code, peers);
+  peers.forEach(peer => send(peer, { type: 'peer-left' }));
+}
+
+function joinPrivateRoom(ws) {
+  cleanup(ws);
+
+  const peers = (rooms.get(FIXED_ROOM) || [])
+    .filter(peer => peer.readyState === WebSocket.OPEN);
+
+  if (peers.length >= 2) {
+    send(ws, {
+      type: 'room-full',
+      message: '已有两台电脑在线，请先关闭其中一台。'
+    });
+    return;
+  }
+
+  ws.roomCode = FIXED_ROOM;
+  peers.push(ws);
+  rooms.set(FIXED_ROOM, peers);
+
+  if (peers.length === 1) {
+    send(ws, { type: 'waiting-peer' });
+  } else {
+    send(ws, { type: 'joined-room', initiator: false });
+    send(peers[0], { type: 'peer-joined', initiator: true });
   }
 }
 
@@ -36,36 +71,22 @@ wss.on('connection', ws => {
 
   ws.on('message', raw => {
     let msg;
-    try { msg = JSON.parse(raw.toString()); } catch { return; }
-
-    if (msg.type === 'create-room') {
-      cleanup(ws);
-      let code;
-      do code = roomCode(); while (rooms.has(code));
-      ws.roomCode = code;
-      rooms.set(code, [ws]);
-      send(ws, { type: 'room-created', code });
+    try {
+      msg = JSON.parse(raw.toString());
+    } catch {
       return;
     }
 
-    if (msg.type === 'join-room') {
-      cleanup(ws);
-      const code = String(msg.code || '').replace(/\D/g, '').slice(0, 6);
-      const peers = rooms.get(code) || [];
-      if (!/^\d{6}$/.test(code)) return send(ws, { type: 'error', message: '房间码格式错误' });
-      if (peers.length === 0) return send(ws, { type: 'error', message: '房间不存在或对方已离线' });
-      if (peers.length >= 2) return send(ws, { type: 'error', message: '房间已满' });
-      ws.roomCode = code;
-      peers.push(ws);
-      rooms.set(code, peers);
-      send(ws, { type: 'joined-room', code, initiator: false });
-      send(peers[0], { type: 'peer-joined', initiator: true });
+    if (msg.type === 'join-private-room') {
+      joinPrivateRoom(ws);
       return;
     }
 
-    if (['offer','answer','ice'].includes(msg.type)) {
+    if (['offer', 'answer', 'ice'].includes(msg.type)) {
       const peers = rooms.get(ws.roomCode) || [];
-      peers.filter(p => p !== ws).forEach(p => send(p, msg));
+      peers
+        .filter(peer => peer !== ws && peer.readyState === WebSocket.OPEN)
+        .forEach(peer => send(peer, msg));
     }
   });
 
@@ -73,4 +94,6 @@ wss.on('connection', ws => {
   ws.on('error', () => cleanup(ws));
 });
 
-server.listen(PORT, () => console.log(`P2P Chat Transfer running on http://localhost:${PORT}`));
+server.listen(PORT, '0.0.0.0', () => {
+  console.log(`P2P Chat Transfer running on port ${PORT}`);
+});
